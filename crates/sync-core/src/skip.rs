@@ -227,17 +227,17 @@ pub fn has_symlink_ancestor(root: &Path, path: &Path) -> bool {
 /// not follow the link for a symlink itself.
 #[must_use]
 pub fn is_symlink_metadata(metadata: &Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
+    let is_symlink = metadata.file_type().is_symlink();
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt as _;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        is_symlink || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
     }
     #[cfg(not(windows))]
-    false
+    {
+        is_symlink
+    }
 }
 
 /// Whether metadata carries the Windows hidden attribute.
