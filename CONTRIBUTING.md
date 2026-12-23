@@ -12,7 +12,7 @@ its own. Changes that widen that scope need a discussion in an issue first.
 
 ## Building from source
 
-Rust is pinned by [`rust-toolchain.toml`](rust-toolchain.toml) (1.99.0), so
+Rust is pinned by [`rust-toolchain.toml`](rust-toolchain.toml) (1.100.1), so
 `rustup` installs the right toolchain automatically.
 
 On Debian/Ubuntu-family Linux, the packages CI uses are:

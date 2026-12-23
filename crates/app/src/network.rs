@@ -357,7 +357,7 @@ mod windows_backend {
                         let name = network.GetName().map_err(|error| {
                             NetworkProblem::new(format!("the network name failed: {error}"))
                         })?;
-                        return Ok(name.to_string());
+                        return Ok(name.display().to_string());
                     }
                 }
             }

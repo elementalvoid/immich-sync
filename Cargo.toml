@@ -47,7 +47,7 @@ gpui-kit = "=0.8.1"
 # exclusive and `compile_error!` when more than one is enabled, so never build
 # the workspace with `--all-features`.
 gpui-tray = { version = "=0.1.4", default-features = false, features = ["gpui-kit", "menu-state"] }
-interprocess = "=2.4.5"
+interprocess = "=2.4.11"
 
 [profile.dev.package."*"]
 # The dependency tree (GPUI and friends, ~850 crates) is recompiled often and its
