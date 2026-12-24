@@ -77,7 +77,7 @@ jobs:
       # above. nextest runs test binaries concurrently instead of one at a
       # time, which is where this suite's wall clock was going: `cargo test`
       # took 2m51 here, 60s of it inside one real-time bandwidth binary.
-      - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest@0.9.150
       - run: cargo fmt --all -- --check
@@ -105,7 +105,7 @@ jobs:
           cache-on-failure: "true"
       # fmt is platform-independent and already checked on Linux; running it
       # here only paid for a toolchain component and a fresh checkout.
-      - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest@0.9.150
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -140,7 +140,7 @@ jobs:
           prefix-key: v1-rust-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           add-rust-environment-hash-key: "false"
           cache-on-failure: "true"
-      - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest@0.9.150
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
