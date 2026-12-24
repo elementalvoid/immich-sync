@@ -48,6 +48,30 @@ actions!(
 struct TrayHandle(Tray);
 impl Global for TrayHandle {}
 
+/// The in-flight main-window open task, if one has not resolved yet.
+///
+/// Holding the task keeps it alive; removing the global drops and cancels it,
+/// which is how [`hide_window`] cancels a Show whose window has not appeared.
+struct WindowOpening {
+    id: u64,
+    cancelled: bool,
+    _task: Task<gpui_kit::Result<(AnyWindowHandle, Entity<AppShell>)>>,
+}
+impl Global for WindowOpening {}
+
+/// Identifies each main-window open so an orphaned open can remove its own
+/// window if a hide cancelled it before it resolved.
+static NEXT_WINDOW_OPEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Actions to run against the main shell once its window opens.
+///
+/// `About` and the tray's Updates item request a surface while the window may
+/// still be opening; they are queued here and drained by the build closure.
+type WindowOpenAction = Box<dyn FnOnce(Entity<AppShell>, &mut App)>;
+
+struct WindowOpenActions(Vec<WindowOpenAction>);
+impl Global for WindowOpenActions {}
+
 /// Installs the shell: the window actions, the app-level connection model, and
 /// the app-scoped tray observer (R1.4).
 ///
@@ -219,9 +243,9 @@ pub fn start_updates(cx: &mut App) {
 
 /// Rebuilds the menus that can name an available release (R12).
 ///
-/// `gpui-tray` 0.1.4 runs its menu closure when the tray is built and again
-/// after the icon is activated or one of its items is clicked
-/// (`gpui-tray-0.1.4/src/tray.rs:324,340`); it has no callback for the moment
+/// Vendored `gpui-tray` 0.3.0 runs its menu closure when the tray is built and
+/// again after the icon is activated or one of its items is clicked
+/// (`vendor/gpui-tray/src/tray.rs:332,348`); it has no callback for the moment
 /// the menu opens. So the state that decides the item is pushed here, when it
 /// changes, and the menus are already right when the user next opens one.
 fn show_update_on_menus(cx: &mut App) {
@@ -310,20 +334,8 @@ fn quit(_: &Quit, cx: &mut App) {
 /// About opens the Diagnostics surface for the same reason it exists: version,
 /// git revision, and paths, without a dialog this app does not have.
 fn about(_: &About, cx: &mut App) {
-    show_window(cx);
-    let Some(window) = cx.windows().first().copied() else {
-        return;
-    };
-    // `gpui_kit::open_window` wraps every window in its `Root`; the shell is
-    // the view inside it.
-    let _ = window.update(cx, |root, _, cx| {
-        let shell = root
-            .downcast::<base::Root>()
-            .ok()
-            .and_then(|root| root.read(cx).view().clone().downcast::<AppShell>().ok());
-        if let Some(shell) = shell {
-            shell.update(cx, |shell, cx| shell.show(ViewMode::Diagnostics, cx));
-        }
+    with_main_window(cx, |shell, cx| {
+        shell.update(cx, |shell, cx| shell.show(ViewMode::Diagnostics, cx));
     });
 }
 
@@ -332,18 +344,8 @@ fn about(_: &About, cx: &mut App) {
 /// The page is inside the settings surface, so this is the same two steps
 /// [`AppShell::show_filtered`] takes for Failed and Review.
 fn show_update_pane(_: &ShowUpdatePane, cx: &mut App) {
-    show_window(cx);
-    let Some(window) = cx.windows().first().copied() else {
-        return;
-    };
-    let _ = window.update(cx, |root, _, cx| {
-        let shell = root
-            .downcast::<base::Root>()
-            .ok()
-            .and_then(|root| root.read(cx).view().clone().downcast::<AppShell>().ok());
-        if let Some(shell) = shell {
-            shell.update(cx, |shell, cx| shell.show_update(cx));
-        }
+    with_main_window(cx, |shell, cx| {
+        shell.update(cx, |shell, cx| shell.show_update(cx));
     });
 }
 
@@ -360,10 +362,35 @@ fn minimize(_: &Minimize, cx: &mut App) {
 
 /// Brings the main window to the front, opening it if it was closed.
 pub fn show_window(cx: &mut App) {
+    with_main_window(cx, |_, _| {});
+}
+
+/// Runs `action` against the main shell, opening the window when it is closed.
+fn with_main_window(cx: &mut App, action: impl FnOnce(Entity<AppShell>, &mut App) + 'static) {
     if let Some(window) = cx.windows().first().copied() {
         let _ = window.update(cx, |_, window, _| window.activate_window());
         cx.refresh_windows();
-    } else if let Err(error) = open_main_window(cx) {
+        // `gpui_kit::open_window` wraps every window in its `Root`; the shell
+        // is the view inside it.
+        let shell = window
+            .update(cx, |root, _, cx| {
+                root.downcast::<base::Root>()
+                    .ok()
+                    .and_then(|root| root.read(cx).view().clone().downcast::<AppShell>().ok())
+            })
+            .ok()
+            .flatten();
+        if let Some(shell) = shell {
+            action(shell, cx);
+        }
+    } else if cx.has_global::<WindowOpening>() {
+        cx.update_global::<WindowOpening, _>(|opening, _| opening.cancelled = false);
+        if cx.has_global::<WindowOpenActions>() {
+            cx.update_global::<WindowOpenActions, _>(|actions, _| actions.0.push(Box::new(action)));
+        } else {
+            cx.set_global(WindowOpenActions(vec![Box::new(action)]));
+        }
+    } else if let Err(error) = open_main_window_with(cx, action) {
         tracing::error!(
             error = %format!("{error:#}"),
             "could not reopen the main window"
@@ -376,6 +403,12 @@ pub fn show_window(cx: &mut App) {
 /// GPUI has no cross-platform window hide, so hide closes the window and
 /// `show_window` opens a fresh one. The user sees the same show/hide behaviour.
 pub fn hide_window(cx: &mut App) {
+    if cx.has_global::<WindowOpening>() {
+        cx.update_global::<WindowOpening, _>(|opening, _| opening.cancelled = true);
+        if cx.has_global::<WindowOpenActions>() {
+            cx.remove_global::<WindowOpenActions>();
+        }
+    }
     if let Some(window) = cx.windows().first().copied() {
         let _ = window.update(cx, |_, window, _| window.remove_window());
         cx.refresh_windows();
@@ -390,7 +423,7 @@ pub fn main_window_options(cx: &App) -> WindowOptions {
     WindowOptions {
         // Centred on the primary display's visible bounds, so the taskbar
         // cannot cover the window (issue #26).
-        window_bounds: Some(WindowBounds::centered(size(px(900.), px(650.)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(900.), px(650.)), cx)),
         is_resizable: true,
         // The narrowest surface's layout sets this floor, not the surface
         // switch (#75): the switch scrolls its seven tabs instead of clipping
@@ -407,10 +440,25 @@ pub fn main_window_options(cx: &App) -> WindowOptions {
 
 /// Opens the main window with the dashboard and settings views.
 ///
+/// The window opens asynchronously; a platform failure is logged when the
+/// open task resolves.
+///
 /// # Errors
 ///
-/// Returns an error when the platform cannot create the window.
+/// Returns an error when the shell globals have not been installed.
 pub fn open_main_window(cx: &mut App) -> anyhow::Result<()> {
+    open_main_window_with(cx, |_, _| {})
+}
+
+/// Opens the main window, running `action` against its shell once built.
+///
+/// # Errors
+///
+/// Returns an error when the shell globals have not been installed.
+fn open_main_window_with(
+    cx: &mut App,
+    action: impl FnOnce(Entity<AppShell>, &mut App) + 'static,
+) -> anyhow::Result<()> {
     let Some(connection) = cx
         .try_global::<ConnectionHandle>()
         .map(|handle| handle.0.clone())
@@ -435,7 +483,16 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<()> {
         .try_global::<UpdateHandle>()
         .map(|handle| handle.0.clone())
         .ok_or_else(|| anyhow::anyhow!("the update check is not installed"))?;
-    let (window, _view) = gpui_kit::open_window(main_window_options(cx), cx, |window, cx| {
+    let mut actions = if cx.has_global::<WindowOpenActions>() {
+        cx.remove_global::<WindowOpenActions>().0
+    } else {
+        Vec::new()
+    };
+    actions.push(Box::new(action));
+    cx.set_global(WindowOpenActions(actions));
+
+    let open_id = NEXT_WINDOW_OPEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let opening = gpui_kit::open_window(main_window_options(cx), cx, move |window, cx| {
         // The connection state is one entity both surfaces read, so the
         // dashboard's global card follows a sign-in from the settings form,
         // and reopening the window after a hide reuses the same state.
@@ -459,7 +516,7 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<()> {
         });
         let diagnostics_view = cx.new(|cx| DiagnosticsView::new(diagnostics_model, cx));
         let review_view = cx.new(|cx| ReviewView::new(engine.clone(), window, cx));
-        cx.new(|cx| {
+        let shell = cx.new(|cx| {
             AppShell::new(
                 dashboard,
                 settings,
@@ -470,11 +527,54 @@ pub fn open_main_window(cx: &mut App) -> anyhow::Result<()> {
                 connection,
                 cx,
             )
-        })
-    })?;
-    window.update(cx, |_, window, cx| {
-        crate::theme::follow_system_theme(window, cx)
-    })?;
+        });
+        let actions = if cx.has_global::<WindowOpenActions>() {
+            cx.remove_global::<WindowOpenActions>().0
+        } else {
+            Vec::new()
+        };
+        for action in actions {
+            action(shell.clone(), cx);
+        }
+        crate::theme::follow_system_theme(window, cx);
+        shell
+    });
+    let task = cx.spawn(async move |cx| {
+        let result = opening.await;
+        let state = cx.update(|cx| {
+            if !cx.has_global::<WindowOpening>() {
+                return None;
+            }
+            let cancelled = cx.update_global::<WindowOpening, _>(|opening, _| {
+                (opening.id == open_id).then_some(opening.cancelled)
+            })?;
+            cx.remove_global::<WindowOpening>();
+            if result.is_err() && cx.has_global::<WindowOpenActions>() {
+                cx.remove_global::<WindowOpenActions>();
+            }
+            Some(cancelled)
+        });
+        if state != Some(false)
+            && let Ok((window, _)) = &result
+        {
+            cx.update(|cx| {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+                cx.refresh_windows();
+            });
+        }
+        if let Err(error) = &result {
+            tracing::error!(
+                error = %format!("{error:#}"),
+                "could not open the main window"
+            );
+        }
+        result
+    });
+    cx.set_global(WindowOpening {
+        id: open_id,
+        cancelled: false,
+        _task: task,
+    });
     Ok(())
 }
 
@@ -1208,7 +1308,7 @@ pub fn show_status_on_tray(cx: &mut App) {
 /// A solid circular tray icon, drawn in code so the shell needs no asset.
 fn icon() -> gpui_tray::Result<Icon> {
     let size = tray_icon_size();
-    Icon::from_rgba(tray_icon_rgba(size), size, size)
+    Icon::from_rgba(tray_icon_rgba(size), size, size).build()
 }
 
 /// The status item's pixel size: an 18 pt macOS menu-bar icon, 32 px elsewhere.
@@ -1218,13 +1318,12 @@ fn tray_icon_size() -> u32 {
 
 /// A solid disc centred in a transparent square of `size` pixels.
 ///
-/// One colour and no thin strokes is what keeps it legible on a light and a
-/// dark menu bar, because `gpui-tray` 0.1.4 cannot mark the image as a template.
-// shortcut: one coloured 18 px icon. gpui-tray 0.1.4 has no `setTemplate` and
-// no Retina representation, so a monochrome icon could not invert and a second
-// image would have nowhere to go; #64 records the gap and the upstream request
-// (a template flag plus a 2x image, then ship an 18 + 36 px template) is still
-// manual.
+/// One colour and no thin strokes keeps it legible on both menu bar
+/// appearances without depending on macOS template inversion.
+// shortcut: one coloured 18 px icon. Vendored gpui-tray 0.3.0 has macOS
+// `template(bool)` and `scale_factor(f64)` builder options, but this icon is
+// still colour artwork at one size; #64 tracks revisiting it as a template
+// image with a 2x representation.
 fn tray_icon_rgba(size: u32) -> Vec<u8> {
     let mut rgba = vec![0u8; (size * size * 4) as usize];
     let centre = size as i32 / 2 - 1;
@@ -1450,9 +1549,8 @@ mod tests {
     }
 
     /// #64: the status item is 18 pt on macOS and 32 px elsewhere, and the art
-    /// is a solid disc: one colour with no thin strokes, which is what stays
-    /// legible on both menu bar appearances because 0.1.4 cannot mark the
-    /// image as a template.
+    /// is a solid disc: one colour with no thin strokes, which stays legible
+    /// on both menu bar appearances.
     #[test]
     fn the_tray_icon_is_menu_bar_sized_on_macos() {
         #[cfg(target_os = "macos")]

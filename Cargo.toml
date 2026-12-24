@@ -18,6 +18,9 @@ members = [
     "crates/mock-immich",
     "crates/sync-core",
 ]
+# The vendored gpui-tray keeps its upstream manifest and tests; it is not a
+# workspace package, so workspace-wide checks stay on our crates.
+exclude = ["vendor/gpui-tray"]
 # The root package above has no code. Without this, a bare `cargo build`
 # builds only it, and `cargo build --bin immich-sync` no longer finds the bin.
 # `--workspace` still covers every member.
@@ -31,22 +34,21 @@ default-members = [
 [workspace.package]
 edition = "2024"
 license = "MIT OR Apache-2.0"
-rust-version = "1.92"
+rust-version = "1.95"
 
 [workspace.dependencies]
-# Pin the shell stack exactly. gpui-kit imposes an exact `gpui-pre`; a caret
-# range would let a patch release move it (ADR 0001). 0.8.1 is the release the
-# component tickets build on: its fixed focus, keyboard and accessibility
-# behaviour is what they need, and it pins gpui-pre 0.3.10. gpui-tray 0.1.4
-# still resolves onto that one snapshot through its `gpui-pre ^0.3.4` range, so
-# the graph holds a single `gpui-pre` and the tray needs no bump.
+# Pin the shell stack exactly (ADR 0001). gpui-kit 1.1.0 pins the official
+# `gpui` crate at `=0.3.0`; a caret range would let a patch release move it.
+# `gpui-tray` is vendored from crates.io 0.3.0 in `vendor/gpui-tray` with its
+# `gpui-kit` backend repointed from `gpui-pre` to the official `gpui` 0.3.0,
+# so the graph holds one GPUI runtime.
 anyhow = "1"
 async-channel = "=2.5.0"
-gpui-kit = "=0.8.1"
+gpui-kit = "=1.1.0"
 # Only the `gpui-kit` backend. The three gpui-tray backends are mutually
 # exclusive and `compile_error!` when more than one is enabled, so never build
 # the workspace with `--all-features`.
-gpui-tray = { version = "=0.1.4", default-features = false, features = ["gpui-kit", "menu-state"] }
+gpui-tray = { path = "vendor/gpui-tray", version = "=0.3.0", default-features = false, features = ["gpui-kit", "menu-state"] }
 interprocess = "=2.4.11"
 
 [profile.dev.package."*"]

@@ -68,29 +68,23 @@ fn open_settings_view(
     paths: AppPaths,
     credentials: SharedCredentialStore,
 ) -> AnyWindowHandle {
-    cx.update(|cx| {
-        let profile = profile_from_settings(store.settings());
-        let connection = cx.new(|_| ConnectionModel::new(profile, credentials));
-        let autostart: Rc<dyn Autostart> = Rc::new(UnavailableAutostart::new(
-            "the test run has no OS autostart mechanism".to_string(),
-        ));
-        let updates = common::idle_updates(cx);
-        gpui_kit::open_window(window_options(), cx, |window, cx| {
-            cx.new(|cx| {
-                SettingsView::new(
-                    store,
-                    paths,
-                    autostart,
-                    connection,
-                    updates.clone(),
-                    window,
-                    cx,
-                )
+    common::await_window(
+        cx,
+        cx.update(|cx| {
+            let profile = profile_from_settings(store.settings());
+            let connection = cx.new(|_| ConnectionModel::new(profile, credentials));
+            let autostart: Rc<dyn Autostart> = Rc::new(UnavailableAutostart::new(
+                "the test run has no OS autostart mechanism".to_string(),
+            ));
+            let updates = common::idle_updates(cx);
+            gpui_kit::open_window(window_options(), cx, move |window, cx| {
+                cx.new(|cx| {
+                    SettingsView::new(store, paths, autostart, connection, updates, window, cx)
+                })
             })
-        })
-        .expect("open the settings window")
-        .0
-    })
+        }),
+    )
+    .0
 }
 
 /// Opens Settings, fills the connection form, and clicks Sign in.

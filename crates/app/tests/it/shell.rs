@@ -70,7 +70,7 @@ fn show_opens_the_window_when_none_is_open(cx: &mut TestAppContext) {
         .expect("read the opened window's bounds");
     assert_eq!(
         bounds,
-        cx.read(|cx| WindowBounds::centered(size(px(900.), px(650.)), cx)),
+        cx.read(|cx| WindowBounds::centered(None, size(px(900.), px(650.)), cx)),
         "issue #26: the window opens centred at 900 x 650"
     );
 }
@@ -383,65 +383,72 @@ fn open_shell_on(
     pin: Option<ViewMode>,
 ) -> (AnyWindowHandle, gpui_kit::Entity<AppShell>) {
     let paths = paths.clone();
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        let connection = cx.new(|_| {
-            let store: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
-            ConnectionModel::new(ServerProfile::default(), store)
-        });
-        let store_model = cx.new(|cx| StoreModel::open(&paths, cx));
-        let engine =
-            cx.new(|cx| EngineModel::new(connection.clone(), store_model.clone(), &paths, cx));
-        let upload = cx.new(|cx| UploadModel::new(connection.clone(), store_model.clone(), cx));
-        let bundle_dir = paths.state_db.parent().expect("a state dir").to_path_buf();
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds {
-                    origin: Point::default(),
-                    size: size(px(width), px(height)),
-                })),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                let dashboard = cx.new(|cx| Dashboard::with_engine(engine.clone(), window, cx));
-                let updates = common::idle_updates(cx);
-                let settings = cx.new(|cx| {
-                    SettingsView::from_environment(window, cx, connection.clone(), updates.clone())
-                });
-                let upload_view = cx.new(|cx| UploadView::new(upload.clone(), window, cx));
-                let failed = cx.new(|cx| FailedView::new(engine.clone(), window, cx));
-                let diagnostics_model = cx.new(|cx| {
-                    DiagnosticsModel::new(
-                        store_model.clone(),
-                        engine.clone(),
-                        connection.clone(),
-                        bundle_dir,
-                        cx,
-                    )
-                });
-                let diagnostics = cx.new(|cx| DiagnosticsView::new(diagnostics_model, cx));
-                let review = cx.new(|cx| ReviewView::new(engine.clone(), window, cx));
-                cx.new(|cx| {
-                    let mut shell = AppShell::new(
-                        dashboard,
-                        settings,
-                        upload_view,
-                        failed,
-                        diagnostics,
-                        review,
-                        connection,
-                        cx,
-                    );
-                    if let Some(mode) = pin {
-                        shell.show(mode, cx);
-                    }
-                    shell
-                })
-            },
-        )
-        .expect("open the shell window")
-    })
+    common::await_window(
+        cx,
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let connection = cx.new(|_| {
+                let store: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
+                ConnectionModel::new(ServerProfile::default(), store)
+            });
+            let store_model = cx.new(|cx| StoreModel::open(&paths, cx));
+            let engine =
+                cx.new(|cx| EngineModel::new(connection.clone(), store_model.clone(), &paths, cx));
+            let upload = cx.new(|cx| UploadModel::new(connection.clone(), store_model.clone(), cx));
+            let bundle_dir = paths.state_db.parent().expect("a state dir").to_path_buf();
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: Point::default(),
+                        size: size(px(width), px(height)),
+                    })),
+                    ..Default::default()
+                },
+                cx,
+                move |window, cx| {
+                    let dashboard = cx.new(|cx| Dashboard::with_engine(engine.clone(), window, cx));
+                    let updates = common::idle_updates(cx);
+                    let settings = cx.new(|cx| {
+                        SettingsView::from_environment(
+                            window,
+                            cx,
+                            connection.clone(),
+                            updates.clone(),
+                        )
+                    });
+                    let upload_view = cx.new(|cx| UploadView::new(upload.clone(), window, cx));
+                    let failed = cx.new(|cx| FailedView::new(engine.clone(), window, cx));
+                    let diagnostics_model = cx.new(|cx| {
+                        DiagnosticsModel::new(
+                            store_model.clone(),
+                            engine.clone(),
+                            connection.clone(),
+                            bundle_dir,
+                            cx,
+                        )
+                    });
+                    let diagnostics = cx.new(|cx| DiagnosticsView::new(diagnostics_model, cx));
+                    let review = cx.new(|cx| ReviewView::new(engine.clone(), window, cx));
+                    cx.new(|cx| {
+                        let mut shell = AppShell::new(
+                            dashboard,
+                            settings,
+                            upload_view,
+                            failed,
+                            diagnostics,
+                            review,
+                            connection,
+                            cx,
+                        );
+                        if let Some(mode) = pin {
+                            shell.show(mode, cx);
+                        }
+                        shell
+                    })
+                },
+            )
+        }),
+    )
 }
 
 /// #43: the folder detail's Failed and Review links open the matching view with

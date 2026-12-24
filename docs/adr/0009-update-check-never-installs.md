@@ -55,7 +55,7 @@ the **Updates** page all point at a browser.
   build from a branch compares equal to the release it came from.
 - No `semver` crate. The tag parse is "strip a leading `v`, then three `u32`s",
   and it carries its own test.
-- `gpui-tray` 0.1.4 re-evaluates its menu closure when the tray is built and
+- Vendored `gpui-tray` 0.3.0 re-evaluates its menu closure when the tray is built and
   after each activation or item click, not when the menu opens, so the shell
   pushes `refresh_menu` when the release changes and when it is dismissed. The
   macOS menu bar is rebuilt the same way. A future `gpui-tray` with an

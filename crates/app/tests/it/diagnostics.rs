@@ -223,10 +223,11 @@ fn open_shell(
     Entity<EngineModel>,
     Entity<DiagnosticsModel>,
 ) {
-    cx.update(|cx| {
+    let opened = Rc::new(std::cell::RefCell::new(None));
+    let opened_in = opened.clone();
+    let opening = cx.update(|cx| {
         gpui_kit::init(cx);
-        let mut opened = None;
-        let (window, _) = gpui_kit::open_window(window_options(), cx, |window, cx| {
+        gpui_kit::open_window(window_options(), cx, move |window, cx| {
             let dashboard = cx.new(|_| Dashboard::new(status::sample()));
             let settings = cx.new(|cx| {
                 SettingsView::new(
@@ -273,19 +274,21 @@ fn open_shell(
                     cx,
                 )
             });
-            opened = Some((
+            *opened_in.borrow_mut() = Some((
                 store_model.clone(),
                 engine_model.clone(),
                 diagnostics_model.clone(),
             ));
             shell
         })
-        .expect("open the shell window");
-        theme::apply_system_theme(theme::SystemTheme::Light, cx);
-        let (store_model, engine_model, diagnostics_model) =
-            opened.expect("the shell built its models");
-        (window, store_model, engine_model, diagnostics_model)
-    })
+    });
+    let (window, _) = common::await_window(cx, opening);
+    cx.update(|cx| theme::apply_system_theme(theme::SystemTheme::Light, cx));
+    let (store_model, engine_model, diagnostics_model) = opened
+        .borrow_mut()
+        .take()
+        .expect("the shell built its models");
+    (window, store_model, engine_model, diagnostics_model)
 }
 
 /// Moves focus to the next tab stop, as the Root's Tab binding does.
@@ -626,12 +629,13 @@ async fn show_in_folder_hands_the_archive_over_and_names_a_refusal(cx: &mut Test
     let revealed: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
     let refuse = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (recorder, refusing) = (revealed.clone(), refuse.clone());
-    let window = cx.update(|cx| {
+    let view_diagnostics = diagnostics.clone();
+    let opening = cx.update(|cx| {
         gpui_kit::init(cx);
-        let (window, _) = gpui_kit::open_window(window_options(), cx, |_, cx| {
+        let opening = gpui_kit::open_window(window_options(), cx, move |_, cx| {
             cx.new(|cx| {
                 DiagnosticsView::with_revealer(
-                    diagnostics.clone(),
+                    view_diagnostics.clone(),
                     Arc::new(move |path: &str| {
                         recorder
                             .lock()
@@ -646,11 +650,11 @@ async fn show_in_folder_hands_the_archive_over_and_names_a_refusal(cx: &mut Test
                     cx,
                 )
             })
-        })
-        .expect("open the diagnostics window");
+        });
         apply_system_theme(SystemTheme::Light, cx);
-        window
+        opening
     });
+    let (window, _) = common::await_window(cx, opening);
 
     cx.update_window(window, |_, window, _| {
         assert!(

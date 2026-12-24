@@ -1,7 +1,9 @@
 # Building a surface: accessibility and kit rules
 
 Rules this repo paid for in review. Each one was a real defect that a green test suite did not
-catch, so they are requirements, not advice. They were learned adopting gpui-kit 0.8.1 (#74-#82).
+catch, so they are requirements, not advice. They were learned adopting gpui-kit 0.8.1 (#74-#82);
+the stack is now on gpui-kit 1.1.0, so re-check version-specific source references before relying
+on them for a new surface.
 
 Read `.agents/skills/gpui-kit/SKILL.md` (Coding Guides) and
 `.agents/skills/gpui-kit-design-guides/SKILL.md` before changing a screen, and

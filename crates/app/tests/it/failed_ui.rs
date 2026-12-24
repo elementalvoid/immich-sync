@@ -3,6 +3,8 @@
 //! The view is driven through its real controls: the rows it renders, their
 //! accessible names, the keyboard tab order, and the retry button.
 
+use crate::common;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -97,19 +99,22 @@ fn open_failed_view(
     paths: &AppPaths,
 ) -> (AnyWindowHandle, gpui_kit::Entity<FailedView>) {
     let paths = paths.clone();
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        let connection = cx.new(|_| {
-            let store: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
-            ConnectionModel::new(ServerProfile::default(), store)
-        });
-        let store_model = cx.new(|cx| StoreModel::open(&paths, cx));
-        gpui_kit::open_window(window_options(), cx, |window, cx| {
-            let engine = cx.new(|cx| EngineModel::new(connection, store_model.clone(), &paths, cx));
-            cx.new(|cx| FailedView::new(engine, window, cx))
-        })
-        .expect("open the failed-items window")
-    })
+    common::await_window(
+        cx,
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let connection = cx.new(|_| {
+                let store: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
+                ConnectionModel::new(ServerProfile::default(), store)
+            });
+            let store_model = cx.new(|cx| StoreModel::open(&paths, cx));
+            gpui_kit::open_window(window_options(), cx, move |window, cx| {
+                let engine =
+                    cx.new(|cx| EngineModel::new(connection, store_model.clone(), &paths, cx));
+                cx.new(|cx| FailedView::new(engine, window, cx))
+            })
+        }),
+    )
 }
 
 /// Adds one source folder to the state database, before the view opens.

@@ -34,21 +34,23 @@ fn open_dashboard(
     model: DashboardModel,
     window: (f32, f32),
 ) -> AnyWindowHandle {
-    cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds {
-                    origin: Point::default(),
-                    size: size(px(window.0), px(window.1)),
-                })),
-                ..Default::default()
-            },
-            cx,
-            |_, cx| cx.new(|_| Dashboard::new(model)),
-        )
-        .expect("open the dashboard window")
-        .0
-    })
+    common::await_window(
+        cx,
+        cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: Point::default(),
+                        size: size(px(window.0), px(window.1)),
+                    })),
+                    ..Default::default()
+                },
+                cx,
+                move |_, cx| cx.new(|_| Dashboard::new(model)),
+            )
+        }),
+    )
+    .0
 }
 
 /// The sample data narrowed to one card that quotes `error` and prompts for

@@ -79,18 +79,20 @@ fn open_upload(
     Entity<UploadView>,
 ) {
     let paths = paths.clone();
-    cx.update(|cx| {
+    let (store, opening) = cx.update(|cx| {
         gpui_kit::init(cx);
         let store = cx.new(|cx| immich_sync::store::StoreModel::open(&paths, cx));
-        let (window, view) = gpui_kit::open_window(window_options(), cx, |window, cx| {
+        let view_store = store.clone();
+        let opening = gpui_kit::open_window(window_options(), cx, move |window, cx| {
             let model = cx.new(|cx| {
-                immich_sync::upload::UploadModel::new(connection.clone(), store.clone(), cx)
+                immich_sync::upload::UploadModel::new(connection.clone(), view_store.clone(), cx)
             });
             cx.new(|cx| UploadView::new(model, window, cx))
-        })
-        .expect("open the upload window");
-        (window, store, view)
-    })
+        });
+        (store, opening)
+    });
+    let (window, view) = common::await_window(cx, opening);
+    (window, store, view)
 }
 
 /// Pumps the executor until the shared store has opened.

@@ -6,8 +6,19 @@
 //! `dead_code` allows say which parts that binary left out.
 
 use gpui_kit::test::ElementSnapshot;
-use gpui_kit::{App, AppContext as _, Bounds, ElementId, Entity, Point, Window};
+use gpui_kit::{App, AppContext as _, Bounds, ElementId, Entity, Point, TestAppContext, Window};
 use mock_immich::MockImmich;
+
+/// Waits for a [`gpui_kit::open_window`] task to resolve on the test executor.
+#[allow(dead_code)]
+pub fn await_window<V: gpui_kit::Render>(
+    cx: &mut TestAppContext,
+    opening: gpui_kit::Task<gpui_kit::Result<(gpui_kit::AnyWindowHandle, Entity<V>)>>,
+) -> (gpui_kit::AnyWindowHandle, Entity<V>) {
+    cx.foreground_executor()
+        .block_test(opening)
+        .expect("open the test window")
+}
 
 /// Starts the offline Immich double on its own runtime: a GPUI test runs on
 /// the GPUI executor, which is not a Tokio runtime.

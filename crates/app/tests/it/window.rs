@@ -145,15 +145,16 @@ fn open_shell(
     paths: AppPaths,
 ) -> (AnyWindowHandle, Entity<AppShell>) {
     let model_paths = paths.clone();
-    cx.update(|cx| {
+    let opened = Rc::new(std::cell::RefCell::new(None));
+    let opened_in = opened.clone();
+    let opening = cx.update(|cx| {
         gpui_kit::init(cx);
         let profile = profile_from_settings(store.settings());
         let connection = cx.new(|_| {
             let credentials: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
             ConnectionModel::new(profile, credentials)
         });
-        let mut opened = None;
-        let (window, _view) = gpui_kit::open_window(window_options(), cx, |window, cx| {
+        gpui_kit::open_window(window_options(), cx, move |window, cx| {
             let store_model = cx.new(|cx| StoreModel::open(&model_paths, cx));
             let engine = cx.new(|cx| {
                 EngineModel::new(connection.clone(), store_model.clone(), &model_paths, cx)
@@ -198,13 +199,13 @@ fn open_shell(
                     cx,
                 )
             });
-            opened = Some(shell.clone());
+            *opened_in.borrow_mut() = Some(shell.clone());
             shell
         })
-        .expect("open the shell window");
-        theme::apply_system_theme(theme::SystemTheme::Light, cx);
-        (window, opened.expect("the shell built"))
-    })
+    });
+    let (window, _view) = common::await_window(cx, opening);
+    cx.update(|cx| theme::apply_system_theme(theme::SystemTheme::Light, cx));
+    (window, opened.borrow_mut().take().expect("the shell built"))
 }
 
 /// The scroll container, the last content element of one surface, and whether

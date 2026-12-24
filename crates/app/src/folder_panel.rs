@@ -1625,6 +1625,16 @@ mod tests {
     use gpui_kit::TestAppContext;
     use sync_core::store::{AlbumScope, SourceFolder};
 
+    fn await_window<V: gpui_kit::Render>(
+        cx: &mut TestAppContext,
+        opening: gpui_kit::Task<gpui_kit::Result<(gpui_kit::AnyWindowHandle, gpui_kit::Entity<V>)>>,
+    ) -> (gpui_kit::AnyWindowHandle, gpui_kit::Entity<V>) {
+        cx.run_until_parked();
+        cx.foreground_executor()
+            .block_test(opening)
+            .expect("open the panel's window")
+    }
+
     fn draft(path: &str) -> SourceFolder {
         SourceFolder {
             path: path.to_string(),
@@ -1818,14 +1828,14 @@ mod tests {
         let mut card = DashboardModel::from_engine(&status, None).folders.remove(0);
 
         let credentials: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
-        let (window, panel) = cx.update(|cx| {
+        let path = card.path.clone().expect("the card is a folder");
+        let opening = cx.update(|cx| {
             gpui_kit::init(cx);
             let connection =
                 cx.new(|_| ConnectionModel::new(ServerProfile::default(), credentials));
             let store = cx.new(|cx| StoreModel::open(&paths, cx));
             let engine = cx.new(|cx| EngineModel::new(connection, store, &paths, cx));
-            let path = card.path.clone().expect("the card is a folder");
-            let (window, panel) = gpui_kit::open_window(
+            gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: Point::default(),
@@ -1834,7 +1844,7 @@ mod tests {
                     ..Default::default()
                 },
                 cx,
-                |window, cx| {
+                move |window, cx| {
                     cx.new(|cx| {
                         super::FolderPanel::detail(
                             engine,
@@ -1847,13 +1857,12 @@ mod tests {
                     })
                 },
             )
-            .expect("open the panel's window");
-            // The engine has no status for a folder it never read, so the card
-            // the view tests is injected.
-            card.available = true;
-            panel.update(cx, |panel, _| panel.card = Some(card));
-            (window, panel)
         });
+        let (window, panel) = await_window(cx, opening);
+        // The engine has no status for a folder it never read, so the card
+        // the view tests is injected.
+        card.available = true;
+        cx.update(|cx| panel.update(cx, |panel, _| panel.card = Some(card)));
 
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
@@ -1937,17 +1946,17 @@ mod tests {
         let mut card = DashboardModel::from_engine(&status, None).folders.remove(0);
 
         let credentials: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
-        let (window, panel) = cx.update(|cx| {
+        // The engine has no status for a folder it never read, so the card
+        // the view tests are injected.
+        card.available = true;
+        let path = card.path.clone().expect("the card is a folder");
+        let opening = cx.update(|cx| {
             gpui_kit::init(cx);
             let connection =
                 cx.new(|_| ConnectionModel::new(ServerProfile::default(), credentials));
             let store = cx.new(|cx| StoreModel::open(&paths, cx));
             let engine = cx.new(|cx| EngineModel::new(connection, store, &paths, cx));
-            // The engine has no status for a folder it never read, so the card
-            // the view tests is injected.
-            card.available = true;
-            let path = card.path.clone().expect("the card is a folder");
-            let (window, panel) = gpui_kit::open_window(
+            gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: Point::default(),
@@ -1956,7 +1965,7 @@ mod tests {
                     ..Default::default()
                 },
                 cx,
-                |window, cx| {
+                move |window, cx| {
                     cx.new(|cx| {
                         super::FolderPanel::detail(
                             engine,
@@ -1969,10 +1978,9 @@ mod tests {
                     })
                 },
             )
-            .expect("open the panel's window");
-            panel.update(cx, |panel, _| panel.card = Some(card));
-            (window, panel)
         });
+        let (window, panel) = await_window(cx, opening);
+        cx.update(|cx| panel.update(cx, |panel, _| panel.card = Some(card)));
 
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
@@ -2032,13 +2040,13 @@ mod tests {
             autostart_dir: temp.path().join("config").join("autostart"),
         };
         let credentials: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
-        cx.update(|cx| {
+        let opening = cx.update(|cx| {
             gpui_kit::init(cx);
             let connection =
                 cx.new(|_| ConnectionModel::new(ServerProfile::default(), credentials));
             let store = cx.new(|cx| StoreModel::open(&paths, cx));
             let engine = cx.new(|cx| EngineModel::new(connection, store, &paths, cx));
-            let (_, panel) = gpui_kit::open_window(
+            gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: Point::default(),
@@ -2047,7 +2055,7 @@ mod tests {
                     ..Default::default()
                 },
                 cx,
-                |window, cx| {
+                move |window, cx| {
                     cx.new(|cx| {
                         super::FolderPanel::setup(
                             engine,
@@ -2058,7 +2066,9 @@ mod tests {
                     })
                 },
             )
-            .expect("open the panel's window");
+        });
+        let (_, panel) = await_window(cx, opening);
+        cx.update(|cx| {
             let panel = panel.read(cx);
             assert_eq!(
                 panel.title_input.read(cx).value().as_str(),
@@ -2133,14 +2143,14 @@ mod tests {
         let card = DashboardModel::from_engine(&status, None).folders.remove(0);
 
         let credentials: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
-        let (window, panel) = cx.update(|cx| {
+        let path = card.path.clone().expect("the card is a folder");
+        let opening = cx.update(|cx| {
             gpui_kit::init(cx);
             let connection =
                 cx.new(|_| ConnectionModel::new(ServerProfile::default(), credentials));
             let store = cx.new(|cx| StoreModel::open(&paths, cx));
             let engine = cx.new(|cx| EngineModel::new(connection, store, &paths, cx));
-            let path = card.path.clone().expect("the card is a folder");
-            let (window, panel) = gpui_kit::open_window(
+            gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: Point::default(),
@@ -2149,7 +2159,7 @@ mod tests {
                     ..Default::default()
                 },
                 cx,
-                |window, cx| {
+                move |window, cx| {
                     cx.new(|cx| {
                         super::FolderPanel::detail(
                             engine,
@@ -2162,10 +2172,9 @@ mod tests {
                     })
                 },
             )
-            .expect("open the panel's window");
-            panel.update(cx, |panel, _| panel.card = Some(card));
-            (window, panel)
         });
+        let (window, panel) = await_window(cx, opening);
+        cx.update(|cx| panel.update(cx, |panel, _| panel.card = Some(card)));
 
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
@@ -2212,13 +2221,14 @@ mod tests {
         // The add runs on the shared HTTP runtime, a real thread.
         cx.executor().allow_parking();
         let credentials: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
-        let (window, panel, engine) = cx.update(|cx| {
+        let (engine, opening) = cx.update(|cx| {
             gpui_kit::init(cx);
             let connection =
                 cx.new(|_| ConnectionModel::new(ServerProfile::default(), credentials));
             let store = cx.new(|cx| StoreModel::open(&paths, cx));
             let engine = cx.new(|cx| EngineModel::new(connection, store, &paths, cx));
-            let (window, panel) = gpui_kit::open_window(
+            let view_engine = engine.clone();
+            let opening = gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: Point::default(),
@@ -2227,20 +2237,20 @@ mod tests {
                     ..Default::default()
                 },
                 cx,
-                |window, cx| {
+                move |window, cx| {
                     cx.new(|cx| {
                         super::FolderPanel::setup(
-                            engine.clone(),
+                            view_engine.clone(),
                             "/no such folder".to_string(),
                             window,
                             cx,
                         )
                     })
                 },
-            )
-            .expect("open the panel's window");
-            (window, panel, engine)
+            );
+            (engine, opening)
         });
+        let (window, panel) = await_window(cx, opening);
 
         // Add starts a request and this test drops its answer, as a panicking
         // worker drops it. Both happen in one update, so the real answer cannot
@@ -2295,13 +2305,14 @@ mod tests {
             autostart_dir: temp.path().join("config").join("autostart"),
         };
         let credentials: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
-        cx.update(|cx| {
+        let (engine, opening) = cx.update(|cx| {
             gpui_kit::init(cx);
             let connection =
                 cx.new(|_| ConnectionModel::new(ServerProfile::default(), credentials));
             let store = cx.new(|cx| StoreModel::open(&paths, cx));
             let engine = cx.new(|cx| EngineModel::new(connection, store, &paths, cx));
-            let (_, panel) = gpui_kit::open_window(
+            let view_engine = engine.clone();
+            let opening = gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: Point::default(),
@@ -2310,10 +2321,10 @@ mod tests {
                     ..Default::default()
                 },
                 cx,
-                |window, cx| {
+                move |window, cx| {
                     cx.new(|cx| {
                         super::FolderPanel::detail(
-                            engine.clone(),
+                            view_engine.clone(),
                             "/photos".to_string(),
                             Arc::new(|_| Ok(())),
                             crate::asset_link::browser_opener(),
@@ -2322,8 +2333,11 @@ mod tests {
                         )
                     })
                 },
-            )
-            .expect("open the panel's window");
+            );
+            (engine, opening)
+        });
+        let (_, panel) = await_window(cx, opening);
+        cx.update(|cx| {
             // The engine answers the request it is about to return, as a worker
             // that cannot start does, before the panel can record it.
             engine.update(cx, |engine, cx| engine.lose_next_remove_for_test(cx));
