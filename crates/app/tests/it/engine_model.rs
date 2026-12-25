@@ -171,6 +171,26 @@ fn pump_until(cx: &TestAppContext, mut ready: impl FnMut(&TestAppContext) -> boo
     false
 }
 
+/// Pumps in full poll periods so the model observes a transient `scanning`
+/// flag even when a fast machine finishes the scan well inside one 250 ms poll.
+///
+/// A normal [`pump_until`] advances 5 ms of virtual time per ~2 ms of real
+/// time: the model's 250 ms poll lands every ~100 ms real, which a short scan
+/// can slip past on a fast macOS runner. Advancing one whole poll period per
+/// step makes the model poll every ~1 ms of real time instead, so the transient
+/// flag is observed regardless of how long the scan takes.
+fn pump_until_polling(cx: &TestAppContext, mut ready: impl FnMut(&TestAppContext) -> bool) -> bool {
+    for _ in 0..20_000 {
+        if ready(cx) {
+            return true;
+        }
+        cx.executor().advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    false
+}
+
 /// Drives the engine's checksum check into refusals until the connection's
 /// failure run reaches the attention threshold (R1.4, R6.6).
 ///
@@ -1719,9 +1739,10 @@ async fn a_click_with_no_source_folder_reports_the_missing_folder(cx: &mut TestA
 /// request reached the scan loop, not that the walk has begun; the flag is the
 /// proof the scan ran.
 ///
-/// A walk of a small folder finishes in microseconds, far inside the model's
-/// 250 ms poll, so the fixture gives the pass real work: a tracked item whose
-/// file vanished, next to a same-size candidate the reconciliation hashes.
+/// A walk of a small folder finishes quickly, so the fixture gives the pass
+/// real work: a tracked item whose file vanished, next to a same-size
+/// candidate the reconciliation hashes. The polling helper below observes the
+/// transient flag even when this work finishes inside one 250 ms status poll.
 #[gpui_kit::test]
 async fn a_click_on_a_running_engine_starts_a_scan(cx: &mut TestAppContext) {
     let (_runtime, server) = mock_server();
@@ -1730,12 +1751,11 @@ async fn a_click_on_a_running_engine_starts_a_scan(cx: &mut TestAppContext) {
     let paths = temporary_paths(temp.path());
     let photos = temp.path().join("photos");
     std::fs::create_dir_all(&photos).expect("create the source folder");
-    // Big enough that hashing it outlasts the model's status poll in a debug
-    // build; small enough that the upload the pass queues stays cheap. The
-    // flag reaches the model only on that 250 ms poll, which costs this test's
-    // loop ~100-130 ms of real time to reach: hashing 64 MiB measures ~570 ms
-    // here (~5 poll cycles), where 32 MiB measured ~285 ms (~2-3).
-    const SIZE: usize = 64 * 1024 * 1024;
+    // Keeps the scan alive for a few milliseconds on a fast arm64 debug build
+    // without a 64 MiB write/upload; the polling helper catches the flag even
+    // inside one 250 ms status poll, so the fixture no longer has to outlast
+    // the poll.
+    const SIZE: usize = 1024 * 1024;
     std::fs::write(photos.join("candidate.jpg"), vec![0_u8; SIZE])
         .expect("write the same-size candidate");
     {
@@ -1798,7 +1818,7 @@ async fn a_click_on_a_running_engine_starts_a_scan(cx: &mut TestAppContext) {
         "#56: a click on a running engine asks the scan loop for a pass"
     );
     assert!(
-        pump_until(cx, |cx| cx.read(|cx| engine.read(cx).status().scanning)),
+        pump_until_polling(cx, |cx| cx.read(|cx| engine.read(cx).status().scanning)),
         "#56: the click's scan must publish itself"
     );
     assert!(

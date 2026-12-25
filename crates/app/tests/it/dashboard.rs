@@ -22,21 +22,23 @@ use immich_sync::status::{ActivityState, DashboardModel, StatusCard, sample};
 use immich_sync::theme::{SystemTheme, apply_system_theme, theme_mode};
 
 fn open_dashboard(cx: &mut TestAppContext, model: DashboardModel) -> AnyWindowHandle {
-    cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds {
-                    origin: Point::default(),
-                    size: size(px(1200.), px(800.)),
-                })),
-                ..Default::default()
-            },
-            cx,
-            |_, cx| cx.new(|_| Dashboard::new(model)),
-        )
-        .expect("open the dashboard window")
-        .0
-    })
+    common::await_window(
+        cx,
+        cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: Point::default(),
+                        size: size(px(1200.), px(800.)),
+                    })),
+                    ..Default::default()
+                },
+                cx,
+                move |_, cx| cx.new(|_| Dashboard::new(model)),
+            )
+        }),
+    )
+    .0
 }
 
 #[gpui_kit::test]
@@ -843,24 +845,23 @@ async fn a_paused_folder_card_lets_the_upload_on_the_wire_finish(cx: &mut TestAp
         });
         cx.new(|cx| immich_sync::engine::EngineModel::new(connection, store.clone(), &paths, cx))
     });
-    let window = cx.update(|cx| {
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds {
-                    origin: Point::default(),
-                    size: size(px(1200.), px(800.)),
-                })),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                let engine = engine.clone();
-                cx.new(|cx| Dashboard::with_engine(engine, window, cx))
-            },
-        )
-        .expect("open the dashboard window")
-        .0
-    });
+    let window = common::await_window(
+        cx,
+        cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: Point::default(),
+                        size: size(px(1200.), px(800.)),
+                    })),
+                    ..Default::default()
+                },
+                cx,
+                move |window, cx| cx.new(|cx| Dashboard::with_engine(engine, window, cx)),
+            )
+        }),
+    )
+    .0;
 
     // The pause must land while the request is on the wire.
     for _ in 0..900 {
@@ -1100,7 +1101,7 @@ fn open_live_dashboard(
         state_db: temp.join("data").join("state.db"),
         autostart_dir: temp.join("config").join("autostart"),
     };
-    cx.update(|cx| {
+    let (store, opening) = cx.update(|cx| {
         gpui_kit::init(cx);
         // #81: the panel opens through the dialog layer, whose entrance slides
         // for a quarter second on the wall clock. A press is dispatched at the
@@ -1119,7 +1120,7 @@ fn open_live_dashboard(
         let store = cx.new(|cx| immich_sync::store::StoreModel::open(&paths, cx));
         let engine = cx
             .new(|cx| immich_sync::engine::EngineModel::new(connection, store.clone(), &paths, cx));
-        let (window, view) = gpui_kit::open_window(
+        let opening = gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
                     origin: Point::default(),
@@ -1128,14 +1129,12 @@ fn open_live_dashboard(
                 ..Default::default()
             },
             cx,
-            |window, cx| {
-                let engine = engine.clone();
-                cx.new(|cx| Dashboard::with_engine(engine, window, cx))
-            },
-        )
-        .expect("open the live dashboard window");
-        (window, store, view)
-    })
+            move |window, cx| cx.new(|cx| Dashboard::with_engine(engine, window, cx)),
+        );
+        (store, opening)
+    });
+    let (window, view) = common::await_window(cx, opening);
+    (window, store, view)
 }
 
 /// Waits until the shared state store has opened; it opens off the UI thread

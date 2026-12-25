@@ -1,23 +1,26 @@
 {
-  "version": 1,
   "skills": {
     "gpui-kit": {
-      "source": "longbridge/gpui-kit",
-      "sourceType": "github",
+      "commit": "edd99637c4e37bd003a70666558674af99f01bcb",
+      "computedHash": "cfa1a0f29edbcf144d3ccbd622246693516d6bf0595eb2f85f6663039cba314e",
       "skillPath": "skills/gpui-kit/SKILL.md",
-      "computedHash": "e401812a1269fd2caa07d307867f25c38c974f706f34bd52a8da8465b85ddd75"
+      "source": "longbridge/gpui-kit",
+      "sourceType": "github"
     },
     "gpui-kit-design-guides": {
-      "source": "longbridge/gpui-kit",
-      "sourceType": "github",
+      "commit": "edd99637c4e37bd003a70666558674af99f01bcb",
+      "computedHash": "2c1e75bcbaee18aea9908aed7799c5c6eb00b37127b7cec2d9f99bbffe3df3ea",
       "skillPath": "skills/gpui-kit-design-guides/SKILL.md",
-      "computedHash": "cc144ee0cc35978c387e6a13e8bc2cd25bfac45363ad25235d5b9cf09f8fa017"
+      "source": "longbridge/gpui-kit",
+      "sourceType": "github"
     },
     "rust-skills": {
-      "source": "leonardomso/rust-skills",
-      "sourceType": "github",
+      "commit": "0e94a9e517cb2539bfd30694f5d785f610c27374",
+      "computedHash": "eb4cf75480d31d48bd1ff4f4ac7d9eabe19b50e294d3166fc558b9d8adf526c4",
       "skillPath": "SKILL.md",
-      "computedHash": "9719e9ebd94783d3436ed26156bf9bf2e4c7f63b3220d9d17ff90cba55c92bb8"
+      "source": "leonardomso/rust-skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

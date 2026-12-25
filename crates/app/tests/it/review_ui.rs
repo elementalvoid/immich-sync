@@ -5,6 +5,8 @@
 //! the refusal message R5.5 asks for. A separate test drives the notification
 //! R5.4 raises for a new review item.
 
+use crate::common;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -122,7 +124,7 @@ fn open_review_view(
     gpui_kit::Entity<ReviewView>,
 ) {
     let paths = paths.clone();
-    cx.update(|cx| {
+    let (engine, opening) = cx.update(|cx| {
         gpui_kit::init(cx);
         let connection = cx.new(|_| {
             let store: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
@@ -130,12 +132,14 @@ fn open_review_view(
         });
         let store_model = cx.new(|cx| StoreModel::open(&paths, cx));
         let engine = cx.new(|cx| EngineModel::new(connection, store_model.clone(), &paths, cx));
-        let (window, view) = gpui_kit::open_window(window_options(), cx, |window, cx| {
-            cx.new(|cx| ReviewView::new(engine.clone(), window, cx))
-        })
-        .expect("open the review window");
-        (window, engine, view)
-    })
+        let view_engine = engine.clone();
+        let opening = gpui_kit::open_window(window_options(), cx, move |window, cx| {
+            cx.new(|cx| ReviewView::new(view_engine.clone(), window, cx))
+        });
+        (engine, opening)
+    });
+    let (window, view) = common::await_window(cx, opening);
+    (window, engine, view)
 }
 
 /// Pumps the executor until the rendered view holds `count` rows.
@@ -464,7 +468,7 @@ async fn a_later_status_refresh_must_not_resurrect_a_decided_item(cx: &mut TestA
     let photos = temp.path().join("photos");
     seed(&paths, &photos, &["keep.jpg", "other.jpg"]);
     let paths_for_model = paths.clone();
-    let (window, engine, store_model) = cx.update(|cx| {
+    let (engine, store_model, opening) = cx.update(|cx| {
         gpui_kit::init(cx);
         let connection = cx.new(|_| {
             let store: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
@@ -473,13 +477,13 @@ async fn a_later_status_refresh_must_not_resurrect_a_decided_item(cx: &mut TestA
         let store_model = cx.new(|cx| StoreModel::open(&paths_for_model, cx));
         let engine =
             cx.new(|cx| EngineModel::new(connection, store_model.clone(), &paths_for_model, cx));
-        let window = gpui_kit::open_window(window_options(), cx, |window, cx| {
-            cx.new(|cx| ReviewView::new(engine.clone(), window, cx))
-        })
-        .expect("open the review window")
-        .0;
-        (window, engine, store_model)
+        let view_engine = engine.clone();
+        let opening = gpui_kit::open_window(window_options(), cx, move |window, cx| {
+            cx.new(|cx| ReviewView::new(view_engine.clone(), window, cx))
+        });
+        (engine, store_model, opening)
     });
+    let (window, _view) = common::await_window(cx, opening);
     wait_for_rows(cx, window, 2).await;
     assert_eq!(cx.read(|cx| engine.read(cx).status().counts.review), 2);
 
@@ -528,7 +532,7 @@ async fn a_second_keep_of_the_same_row_must_not_double_count(cx: &mut TestAppCon
     let photos = temp.path().join("photos");
     seed(&paths, &photos, &["keep.jpg", "other.jpg"]);
     let paths_for_model = paths.clone();
-    let (window, engine, _view) = cx.update(|cx| {
+    let (engine, opening) = cx.update(|cx| {
         gpui_kit::init(cx);
         let connection = cx.new(|_| {
             let store: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
@@ -537,12 +541,13 @@ async fn a_second_keep_of_the_same_row_must_not_double_count(cx: &mut TestAppCon
         let store_model = cx.new(|cx| StoreModel::open(&paths_for_model, cx));
         let engine =
             cx.new(|cx| EngineModel::new(connection, store_model.clone(), &paths_for_model, cx));
-        let (window, view) = gpui_kit::open_window(window_options(), cx, |window, cx| {
-            cx.new(|cx| ReviewView::new(engine.clone(), window, cx))
-        })
-        .expect("open the review window");
-        (window, engine, view)
+        let view_engine = engine.clone();
+        let opening = gpui_kit::open_window(window_options(), cx, move |window, cx| {
+            cx.new(|cx| ReviewView::new(view_engine.clone(), window, cx))
+        });
+        (engine, opening)
     });
+    let (window, _view) = common::await_window(cx, opening);
     wait_for_rows(cx, window, 2).await;
 
     // Two fast clicks on the same control: both actions run, but only the first

@@ -336,7 +336,7 @@ impl UpdateModel {
         }
         self.stop();
         self.status = CheckStatus::Off;
-        cx.dismiss_system_notification(NOTIFICATION_TAG);
+        cx.dismiss_system_notification(NOTIFICATION_TAG).detach();
         cx.notify();
     }
 
@@ -353,7 +353,7 @@ impl UpdateModel {
             // Remind me: the next check can announce this release again.
             self.announced = None;
         } else {
-            cx.dismiss_system_notification(NOTIFICATION_TAG);
+            cx.dismiss_system_notification(NOTIFICATION_TAG).detach();
         }
         cx.notify();
     }

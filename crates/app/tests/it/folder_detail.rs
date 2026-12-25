@@ -147,7 +147,7 @@ fn open_dashboard_at(
         server_url: server_url.to_string(),
         ..ServerProfile::default()
     };
-    cx.update(|cx| {
+    let (store, opening) = cx.update(|cx| {
         gpui_kit::init(cx);
         // #81: the panel is a dialog layer now, and its entrance slides for a
         // quarter second on the wall clock. A press is dispatched at the bounds
@@ -159,13 +159,13 @@ fn open_dashboard_at(
         let connection = cx.new(|_| ConnectionModel::new(profile, credentials));
         let store = cx.new(|cx| StoreModel::open(&paths, cx));
         let engine = cx.new(|cx| EngineModel::new(connection, store.clone(), &paths, cx));
-        let (window, view) = gpui_kit::open_window(options, cx, |window, cx| {
-            let engine = engine.clone();
+        let opening = gpui_kit::open_window(options, cx, move |window, cx| {
             cx.new(|cx| Dashboard::with_engine(engine, window, cx))
-        })
-        .expect("open the live dashboard window");
-        (window, store, view)
-    })
+        });
+        (store, opening)
+    });
+    let (window, view) = common::await_window(cx, opening);
+    (window, store, view)
 }
 
 /// Waits until the shared state store has opened; it opens off the UI thread

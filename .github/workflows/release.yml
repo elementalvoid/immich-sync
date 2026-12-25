@@ -77,10 +77,10 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
-      - name: Install Rust 1.99.0
+      - name: Install Rust 1.100.1
         run: |
-          rustup toolchain install 1.99.0 --profile minimal
-          rustup default 1.99.0
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -139,10 +139,10 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
-      - name: Install Rust 1.99.0
+      - name: Install Rust 1.100.1
         run: |
-          rustup toolchain install 1.99.0 --profile minimal
-          rustup default 1.99.0
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
       - name: Install cargo-packager
         run: cargo install --locked cargo-packager --version 0.11.8
       - name: Build the client (release)
@@ -182,10 +182,10 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
-      - name: Install Rust 1.99.0
+      - name: Install Rust 1.100.1
         run: |
-          rustup toolchain install 1.99.0 --profile minimal
-          rustup default 1.99.0
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
           # The Intel DMG is cross-compiled on this arm64 runner.
           rustup target add x86_64-apple-darwin
       # gpui-pre compiles its Metal shaders at build time with `xcrun metal`.

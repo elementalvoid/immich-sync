@@ -7,7 +7,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 # The jitter draw for the retry backoff (R6.1): `backon` gives an exponential
 # backoff but no pinnable seed, and a test that cannot reproduce its waits
 # cannot pin them. Three lines on top of a seeded generator.
@@ -17,14 +17,14 @@ fastrand = "2"
 ignore = "0.4"
 immich-client = { path = "../immich-client" }
 # The watcher, pinned with its debouncer (docs/research/rust-sync-engine-crates.md §5).
-notify = "8.2"
-notify-debouncer-full = "0.7"
+notify = "9.0"
+notify-debouncer-full = "0.8"
 # Bundled SQLite: no system library, no version drift across platforms (ADR 0005).
-rusqlite = { version = "0.40", features = ["bundled"] }
-rusqlite_migration = "2.6"
+rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite_migration = "2.9"
 serde = { version = "1", features = ["derive"] }
 # Shared with mock-immich, so the workspace compiles one SHA-1 implementation.
-sha1 = "0.10"
+sha1 = "0.11"
 thiserror = "2"
 # spawn_blocking for the hashing pass, the queue channels, the pause notify,
 # the concurrency semaphore, and the scan interval.

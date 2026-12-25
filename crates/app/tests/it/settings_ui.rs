@@ -237,23 +237,17 @@ fn open_settings_with_updates(
     connection: Entity<ConnectionModel>,
     updates: Entity<UpdateModel>,
 ) -> (AnyWindowHandle, Entity<SettingsView>) {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        gpui_kit::open_window(window_options(), cx, |window, cx| {
-            cx.new(|cx| {
-                SettingsView::new(
-                    store,
-                    paths,
-                    autostart,
-                    connection.clone(),
-                    updates.clone(),
-                    window,
-                    cx,
-                )
+    common::await_window(
+        cx,
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::open_window(window_options(), cx, move |window, cx| {
+                cx.new(|cx| {
+                    SettingsView::new(store, paths, autostart, connection, updates, window, cx)
+                })
             })
-        })
-        .expect("open the settings window")
-    })
+        }),
+    )
 }
 
 /// Replaces the text in the focused field with `value`.
@@ -315,27 +309,23 @@ fn open_settings_over_resolution(
     cx: &mut TestAppContext,
     resolved: anyhow::Result<AppPaths>,
 ) -> AnyWindowHandle {
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        let connection = cx.new(|_| {
-            let store: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
-            ConnectionModel::new(ServerProfile::default(), store)
-        });
-        let updates = common::idle_updates(cx);
-        gpui_kit::open_window(window_options(), cx, |window, cx| {
-            cx.new(|cx| {
-                SettingsView::from_resolved_paths(
-                    resolved,
-                    window,
-                    cx,
-                    connection.clone(),
-                    updates.clone(),
-                )
+    common::await_window(
+        cx,
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let connection = cx.new(|_| {
+                let store: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
+                ConnectionModel::new(ServerProfile::default(), store)
+            });
+            let updates = common::idle_updates(cx);
+            gpui_kit::open_window(window_options(), cx, move |window, cx| {
+                cx.new(|cx| {
+                    SettingsView::from_resolved_paths(resolved, window, cx, connection, updates)
+                })
             })
-        })
-        .expect("open the settings window")
-        .0
-    })
+        }),
+    )
+    .0
 }
 
 fn open_shell(
@@ -346,13 +336,14 @@ fn open_shell(
 ) -> (AnyWindowHandle, Entity<ConnectionModel>) {
     let profile = profile_from_settings(store.settings());
     let upload_paths = paths.clone();
-    cx.update(|cx| {
+    let (connection, opening) = cx.update(|cx| {
         gpui_kit::init(cx);
         let connection = cx.new(|_| {
             let store: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
             ConnectionModel::new(profile, store)
         });
-        let window = gpui_kit::open_window(window_options(), cx, |window, cx| {
+        let view_connection = connection.clone();
+        let opening = gpui_kit::open_window(window_options(), cx, move |window, cx| {
             let dashboard = cx.new(|_| Dashboard::new(status::sample()));
             let updates = common::idle_updates(cx);
             let settings = cx.new(|cx| {
@@ -360,7 +351,7 @@ fn open_shell(
                     store,
                     paths,
                     autostart,
-                    connection.clone(),
+                    view_connection.clone(),
                     updates.clone(),
                     window,
                     cx,
@@ -368,11 +359,11 @@ fn open_shell(
             });
             let store_model = cx.new(|cx| immich_sync::store::StoreModel::open(&upload_paths, cx));
             let upload_model =
-                cx.new(|cx| UploadModel::new(connection.clone(), store_model.clone(), cx));
+                cx.new(|cx| UploadModel::new(view_connection.clone(), store_model.clone(), cx));
             let upload = cx.new(|cx| UploadView::new(upload_model, window, cx));
             let engine_model = cx.new(|cx| {
                 immich_sync::engine::EngineModel::new(
-                    connection.clone(),
+                    view_connection.clone(),
                     store_model.clone(),
                     &upload_paths,
                     cx,
@@ -385,7 +376,7 @@ fn open_shell(
                 immich_sync::diagnostics::DiagnosticsModel::new(
                     store_model.clone(),
                     engine_model.clone(),
-                    connection.clone(),
+                    view_connection.clone(),
                     upload_paths.log_directory(),
                     cx,
                 )
@@ -403,15 +394,15 @@ fn open_shell(
                     failed,
                     diagnostics,
                     review,
-                    connection.clone(),
+                    view_connection,
                     cx,
                 )
             })
-        })
-        .expect("open the shell window")
-        .0;
-        (window, connection)
-    })
+        });
+        (connection, opening)
+    });
+    let (window, _view) = common::await_window(cx, opening);
+    (window, connection)
 }
 
 /// Moves focus to the next tab stop, as the Root's Tab binding does, and
@@ -1414,6 +1405,10 @@ fn the_connection_state_shows_on_the_form_and_the_global_card(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn reopening_the_window_does_not_restart_the_startup_login(cx: &mut TestAppContext) {
+    // The first open starts the saved-profile sign-in on the HTTP worker; the
+    // window task is awaited on the foreground executor, so a worker wake must
+    // be allowed while the test blocks on it.
+    cx.executor().allow_parking();
     let temp = tempfile::tempdir().expect("create a temp dir");
     let paths = temporary_paths(temp.path());
 
@@ -2918,77 +2913,80 @@ fn open_shell_at(
     let store = SettingsStore::open(paths.config_file.clone());
     let profile = profile_from_settings(store.settings());
     let upload_paths = paths.clone();
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        let connection = cx.new(|_| {
-            let credentials: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
-            ConnectionModel::new(profile, credentials)
-        });
-        gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds {
-                    origin: Point::default(),
-                    size: size(px(window_size.0), px(window_size.1)),
-                })),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                let dashboard = cx.new(|_| Dashboard::new(status::sample()));
-                let updates = common::idle_updates(cx);
-                let settings = cx.new(|cx| {
-                    SettingsView::new(
-                        store,
-                        paths,
-                        FakeAutostart::new(),
-                        connection.clone(),
-                        updates.clone(),
-                        window,
-                        cx,
-                    )
-                });
-                let store_model =
-                    cx.new(|cx| immich_sync::store::StoreModel::open(&upload_paths, cx));
-                let upload_model =
-                    cx.new(|cx| UploadModel::new(connection.clone(), store_model.clone(), cx));
-                let upload = cx.new(|cx| UploadView::new(upload_model, window, cx));
-                let engine_model = cx.new(|cx| {
-                    EngineModel::new(connection.clone(), store_model.clone(), &upload_paths, cx)
-                });
-                let failed = cx.new(|cx| {
-                    immich_sync::failed_view::FailedView::new(engine_model.clone(), window, cx)
-                });
-                let diagnostics_model = cx.new(|cx| {
-                    immich_sync::diagnostics::DiagnosticsModel::new(
-                        store_model.clone(),
-                        engine_model.clone(),
-                        connection.clone(),
-                        upload_paths.log_directory(),
-                        cx,
-                    )
-                });
-                let diagnostics = cx.new(|cx| {
-                    immich_sync::diagnostics_view::DiagnosticsView::new(diagnostics_model, cx)
-                });
-                let review = cx
-                    .new(|cx| immich_sync::review_view::ReviewView::new(engine_model, window, cx));
-                cx.new(|cx| {
-                    AppShell::new(
-                        dashboard,
-                        settings,
-                        upload,
-                        failed,
-                        diagnostics,
-                        review,
-                        connection.clone(),
-                        cx,
-                    )
-                })
-            },
-        )
-        .expect("open the shell window")
-        .0
-    })
+    common::await_window(
+        cx,
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let connection = cx.new(|_| {
+                let credentials: SharedCredentialStore = Arc::new(MemoryCredentialStore::new());
+                ConnectionModel::new(profile, credentials)
+            });
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: Point::default(),
+                        size: size(px(window_size.0), px(window_size.1)),
+                    })),
+                    ..Default::default()
+                },
+                cx,
+                move |window, cx| {
+                    let dashboard = cx.new(|_| Dashboard::new(status::sample()));
+                    let updates = common::idle_updates(cx);
+                    let settings = cx.new(|cx| {
+                        SettingsView::new(
+                            store,
+                            paths,
+                            FakeAutostart::new(),
+                            connection.clone(),
+                            updates.clone(),
+                            window,
+                            cx,
+                        )
+                    });
+                    let store_model =
+                        cx.new(|cx| immich_sync::store::StoreModel::open(&upload_paths, cx));
+                    let upload_model =
+                        cx.new(|cx| UploadModel::new(connection.clone(), store_model.clone(), cx));
+                    let upload = cx.new(|cx| UploadView::new(upload_model, window, cx));
+                    let engine_model = cx.new(|cx| {
+                        EngineModel::new(connection.clone(), store_model.clone(), &upload_paths, cx)
+                    });
+                    let failed = cx.new(|cx| {
+                        immich_sync::failed_view::FailedView::new(engine_model.clone(), window, cx)
+                    });
+                    let diagnostics_model = cx.new(|cx| {
+                        immich_sync::diagnostics::DiagnosticsModel::new(
+                            store_model.clone(),
+                            engine_model.clone(),
+                            connection.clone(),
+                            upload_paths.log_directory(),
+                            cx,
+                        )
+                    });
+                    let diagnostics = cx.new(|cx| {
+                        immich_sync::diagnostics_view::DiagnosticsView::new(diagnostics_model, cx)
+                    });
+                    let review = cx.new(|cx| {
+                        immich_sync::review_view::ReviewView::new(engine_model, window, cx)
+                    });
+                    cx.new(|cx| {
+                        AppShell::new(
+                            dashboard,
+                            settings,
+                            upload,
+                            failed,
+                            diagnostics,
+                            review,
+                            connection.clone(),
+                            cx,
+                        )
+                    })
+                },
+            )
+        }),
+    )
+    .0
 }
 
 /// #78: the surface is seven pages, and each row is named and explained on its
