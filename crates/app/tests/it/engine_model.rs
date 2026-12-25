@@ -1739,9 +1739,10 @@ async fn a_click_with_no_source_folder_reports_the_missing_folder(cx: &mut TestA
 /// request reached the scan loop, not that the walk has begun; the flag is the
 /// proof the scan ran.
 ///
-/// A walk of a small folder finishes in microseconds, far inside the model's
-/// 250 ms poll, so the fixture gives the pass real work: a tracked item whose
-/// file vanished, next to a same-size candidate the reconciliation hashes.
+/// A walk of a small folder finishes quickly, so the fixture gives the pass
+/// real work: a tracked item whose file vanished, next to a same-size
+/// candidate the reconciliation hashes. The polling helper below observes the
+/// transient flag even when this work finishes inside one 250 ms status poll.
 #[gpui_kit::test]
 async fn a_click_on_a_running_engine_starts_a_scan(cx: &mut TestAppContext) {
     let (_runtime, server) = mock_server();
@@ -1750,12 +1751,11 @@ async fn a_click_on_a_running_engine_starts_a_scan(cx: &mut TestAppContext) {
     let paths = temporary_paths(temp.path());
     let photos = temp.path().join("photos");
     std::fs::create_dir_all(&photos).expect("create the source folder");
-    // Big enough that hashing it outlasts the model's status poll in a debug
-    // build; small enough that the upload the pass queues stays cheap. The
-    // flag reaches the model only on that 250 ms poll, which costs this test's
-    // loop ~100-130 ms of real time to reach: hashing 64 MiB measures ~570 ms
-    // here (~5 poll cycles), where 32 MiB measured ~285 ms (~2-3).
-    const SIZE: usize = 64 * 1024 * 1024;
+    // Keeps the scan alive for a few milliseconds on a fast arm64 debug build
+    // without a 64 MiB write/upload; the polling helper catches the flag even
+    // inside one 250 ms status poll, so the fixture no longer has to outlast
+    // the poll.
+    const SIZE: usize = 1024 * 1024;
     std::fs::write(photos.join("candidate.jpg"), vec![0_u8; SIZE])
         .expect("write the same-size candidate");
     {
