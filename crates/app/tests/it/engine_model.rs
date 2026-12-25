@@ -171,6 +171,26 @@ fn pump_until(cx: &TestAppContext, mut ready: impl FnMut(&TestAppContext) -> boo
     false
 }
 
+/// Pumps in full poll periods so the model observes a transient `scanning`
+/// flag even when a fast machine finishes the scan well inside one 250 ms poll.
+///
+/// A normal [`pump_until`] advances 5 ms of virtual time per ~2 ms of real
+/// time: the model's 250 ms poll lands every ~100 ms real, which a short scan
+/// can slip past on a fast macOS runner. Advancing one whole poll period per
+/// step makes the model poll every ~1 ms of real time instead, so the transient
+/// flag is observed regardless of how long the scan takes.
+fn pump_until_polling(cx: &TestAppContext, mut ready: impl FnMut(&TestAppContext) -> bool) -> bool {
+    for _ in 0..20_000 {
+        if ready(cx) {
+            return true;
+        }
+        cx.executor().advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    false
+}
+
 /// Drives the engine's checksum check into refusals until the connection's
 /// failure run reaches the attention threshold (R1.4, R6.6).
 ///
@@ -1798,7 +1818,7 @@ async fn a_click_on_a_running_engine_starts_a_scan(cx: &mut TestAppContext) {
         "#56: a click on a running engine asks the scan loop for a pass"
     );
     assert!(
-        pump_until(cx, |cx| cx.read(|cx| engine.read(cx).status().scanning)),
+        pump_until_polling(cx, |cx| cx.read(|cx| engine.read(cx).status().scanning)),
         "#56: the click's scan must publish itself"
     );
     assert!(
