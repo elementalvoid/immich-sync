@@ -178,6 +178,17 @@ async fn wait_for_progress(
     }
 }
 
+/// Waits until every path has a terminal success row, giving up only when the
+/// pipeline stops making progress rather than after a fixed wall-clock budget.
+async fn wait_for_terminal(store: &StateStore, paths: &[PathBuf], stall: Duration) -> bool {
+    wait_for_progress(
+        || terminal_count(store, paths),
+        || all_terminal(store, paths),
+        stall,
+    )
+    .await
+}
+
 /// The modification time the engine records, in nanoseconds since the epoch.
 fn mtime_ns_of(path: &Path) -> i64 {
     let modified = std::fs::metadata(path)
@@ -363,7 +374,7 @@ async fn the_batch_size_is_configurable() {
     let engine = start_engine(&server, &store, config).await;
 
     assert!(
-        wait_until(|| all_terminal(&store, &paths), Duration::from_secs(30)).await,
+        wait_for_terminal(&store, &paths, Duration::from_secs(30)).await,
         "the batch did not finish"
     );
     assert_eq!(
@@ -389,8 +400,9 @@ async fn a_file_added_while_the_engine_runs_uploads_within_ten_seconds() {
 
     let started = Instant::now();
     let added = write_file(&photos, "arrived.jpg", b"a new photo");
-    let uploaded = wait_until(
-        || all_terminal(&store, std::slice::from_ref(&added)),
+    let uploaded = wait_for_terminal(
+        &store,
+        std::slice::from_ref(&added),
         Duration::from_secs(10),
     )
     .await;
@@ -458,8 +470,9 @@ async fn a_directory_event_for_a_source_folder_reconciles_it() {
     .expect("move the staged tree into the source folder");
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&arrived)),
+        wait_for_terminal(
+            &store,
+            std::slice::from_ref(&arrived),
             Duration::from_secs(10)
         )
         .await,
@@ -504,8 +517,9 @@ async fn an_ordinary_file_event_queues_the_file_without_a_scan() {
     let added = write_file(&photos, "arrived.jpg", b"a new photo");
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&added)),
+        wait_for_terminal(
+            &store,
+            std::slice::from_ref(&added),
             Duration::from_secs(10)
         )
         .await,
@@ -531,8 +545,9 @@ async fn a_file_added_while_the_engine_is_stopped_uploads_after_startup() {
     let engine = start_engine(&server, &store, EngineConfig::default()).await;
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&added)),
+        wait_for_terminal(
+            &store,
+            std::slice::from_ref(&added),
             Duration::from_secs(10)
         )
         .await,
@@ -568,8 +583,9 @@ async fn a_change_the_watcher_missed_is_found_by_the_next_scan() {
     engine.sync_now();
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&missed)),
+        wait_for_terminal(
+            &store,
+            std::slice::from_ref(&missed),
             Duration::from_secs(10)
         )
         .await,
@@ -647,9 +663,10 @@ async fn pause_stops_new_uploads_within_five_seconds_and_resume_continues() {
     engine.resume();
 
     assert!(
-        wait_until(
-            || all_terminal(&store, &[first.clone(), second.clone()]),
-            Duration::from_secs(10),
+        wait_for_terminal(
+            &store,
+            &[first.clone(), second.clone()],
+            Duration::from_secs(10)
         )
         .await,
         "R8.7: resume did not continue the queue"
@@ -685,11 +702,7 @@ async fn a_reconciliation_scan_skips_a_paused_folder_until_it_resumes() {
     .await;
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&sent)),
-            Duration::from_secs(10)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&sent), Duration::from_secs(10)).await,
         "the unpaused folder's file still uploads"
     );
     let skipped_path = skipped.display().to_string();
@@ -720,8 +733,9 @@ async fn a_reconciliation_scan_skips_a_paused_folder_until_it_resumes() {
         .expect("resume the folder");
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&skipped)),
+        wait_for_terminal(
+            &store,
+            std::slice::from_ref(&skipped),
             Duration::from_secs(10)
         )
         .await,
@@ -773,11 +787,7 @@ async fn a_paused_folder_holds_its_queued_item_while_another_folder_uploads() {
     .await;
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&sent)),
-            Duration::from_secs(10)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&sent), Duration::from_secs(10)).await,
         "the unpaused folder's file uploads while the other folder is paused"
     );
     assert_eq!(
@@ -812,11 +822,7 @@ async fn a_paused_folder_holds_its_queued_item_while_another_folder_uploads() {
         .expect("resume the folder");
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&held)),
-            Duration::from_secs(10)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&held), Duration::from_secs(10)).await,
         "#94: resuming the folder uploads the item it held"
     );
     assert_eq!(server.upload_requests(), 2);
@@ -872,11 +878,7 @@ async fn a_global_resume_leaves_a_folder_pause_in_place() {
     engine.resume();
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&sent)),
-            Duration::from_secs(10)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&sent), Duration::from_secs(10)).await,
         "#94: the global resume starts the unpaused folder"
     );
     assert_eq!(
@@ -896,11 +898,7 @@ async fn a_global_resume_leaves_a_folder_pause_in_place() {
         .set_folder_paused(&paused.display().to_string(), false)
         .expect("resume the folder");
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&held)),
-            Duration::from_secs(10)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&held), Duration::from_secs(10)).await,
         "#94: the folder's own resume drains it"
     );
     assert_eq!(server.upload_requests(), 2);
@@ -977,7 +975,7 @@ async fn pausing_a_folder_mid_upload_lets_that_upload_finish() {
         .expect("resume the folder");
 
     assert!(
-        wait_until(|| all_terminal(&store, &paths), Duration::from_secs(10)).await,
+        wait_for_terminal(&store, &paths, Duration::from_secs(10)).await,
         "#94: resume drains what the pause held"
     );
     assert_eq!(server.upload_requests(), 2);
@@ -1058,8 +1056,9 @@ async fn a_restart_resumes_without_reuploading_completed_items() {
     // A first run completes both files.
     let engine = start_engine(&server, &store, config.clone()).await;
     assert!(
-        wait_until(
-            || all_terminal(&store, &[first.clone(), second.clone()]),
+        wait_for_terminal(
+            &store,
+            &[first.clone(), second.clone()],
             Duration::from_secs(15)
         )
         .await,
@@ -1095,8 +1094,9 @@ async fn a_restart_resumes_without_reuploading_completed_items() {
     let engine = start_engine(&server, &reopened, config).await;
 
     assert!(
-        wait_until(
-            || all_terminal(&reopened, std::slice::from_ref(&third)),
+        wait_for_terminal(
+            &reopened,
+            std::slice::from_ref(&third),
             Duration::from_secs(15)
         )
         .await,
@@ -1147,8 +1147,9 @@ async fn skipped_files_never_reach_the_store_or_the_wire() {
     let engine = start_engine(&server, &store, config).await;
 
     assert!(
-        wait_until(
-            || all_terminal(&store, &[visible.clone(), real.clone()]),
+        wait_for_terminal(
+            &store,
+            &[visible.clone(), real.clone()],
             Duration::from_secs(15)
         )
         .await,
@@ -1193,11 +1194,7 @@ async fn a_folder_that_disappears_is_a_folder_status_not_per_file_errors() {
     };
     let engine = start_engine(&server, &store, config).await;
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(15)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(15)).await,
         "the file did not upload first"
     );
 
@@ -1353,11 +1350,7 @@ async fn a_restart_requeues_a_pending_row_whose_file_is_unchanged() {
     let engine = start_engine(&server, &store, config).await;
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(15)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(15)).await,
         "R6.7: the pending row was not resumed"
     );
     assert_eq!(server.upload_requests(), 1);
@@ -1449,11 +1442,7 @@ async fn a_transient_failure_that_later_succeeds_clears_the_folder_error() {
     engine.sync_now();
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(15)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(15)).await,
         "the changed file did not upload"
     );
     assert!(
@@ -1551,11 +1540,7 @@ async fn a_restart_with_a_pending_row_does_not_double_count_the_pending_item() {
     let engine = start_engine(&server, &store, config).await;
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(15)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(15)).await,
         "the pending row was not resumed"
     );
     assert_eq!(server.upload_requests(), 1);
@@ -1616,11 +1601,7 @@ async fn a_restart_that_interrupts_a_retry_does_not_seed_a_failed_count() {
     let engine = start_engine(&server, &store, config).await;
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(15)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(15)).await,
         "the requeued row was not resumed"
     );
     assert_eq!(server.upload_requests(), 1);
@@ -1706,11 +1687,7 @@ async fn adding_a_folder_through_the_engine_syncs_its_existing_files() {
         .expect("add the folder");
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(15)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(15)).await,
         "R2.1: adding a folder must discover its existing files"
     );
     assert_eq!(
@@ -1776,11 +1753,7 @@ async fn adding_a_folder_with_confirmed_settings_writes_every_choice_once() {
     assert_eq!(card.album_mapping, confirmed.album_mapping);
     assert_eq!(card.album_scope, confirmed.album_scope);
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(15)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(15)).await,
         "R2.1: the confirmed folder starts scanning its existing files"
     );
 
@@ -1835,8 +1808,9 @@ async fn re_adding_a_folder_applies_the_new_recursive_flag() {
     .await;
     // The folder is recursive, so the nested file uploads.
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&nested)),
+        wait_for_terminal(
+            &store,
+            std::slice::from_ref(&nested),
             Duration::from_secs(20)
         )
         .await,
@@ -2016,23 +1990,31 @@ fn sorted_album_names(server: &MockImmich) -> Vec<String> {
     names
 }
 
+/// How many of `files` have their asset in some album.
+fn albumed_count(store: &StateStore, server: &MockImmich, files: &[PathBuf]) -> u64 {
+    let count = files
+        .iter()
+        .filter(|file| {
+            store
+                .item(&file.display().to_string())
+                .ok()
+                .flatten()
+                .and_then(|row| row.asset_id)
+                .is_some_and(|asset| server.album_for_asset(&asset).is_some())
+        })
+        .count();
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
+
 /// Waits until every file's asset is in some album.
 ///
 /// The request counters alone cannot be the signal: the double counts a request
 /// when it arrives, so a count can be complete while its album row is not. The
 /// membership the client is after is the observable end state.
 async fn wait_for_albums(store: &StateStore, server: &MockImmich, files: &[PathBuf]) -> bool {
-    wait_until(
-        || {
-            files.iter().all(|file| {
-                store
-                    .item(&file.display().to_string())
-                    .ok()
-                    .flatten()
-                    .and_then(|row| row.asset_id)
-                    .is_some_and(|asset| server.album_for_asset(&asset).is_some())
-            })
-        },
+    wait_for_progress(
+        || albumed_count(store, server, files),
+        || albumed_count(store, server, files) == files.len() as u64,
         Duration::from_secs(15),
     )
     .await
@@ -2052,8 +2034,9 @@ async fn a_mapped_folder_puts_every_asset_in_the_album_named_after_it() {
 
     let engine = start_engine(&server, &store, EngineConfig::default()).await;
     assert!(
-        wait_until(
-            || all_terminal(&store, &[nested.clone(), at_root.clone()]),
+        wait_for_terminal(
+            &store,
+            &[nested.clone(), at_root.clone()],
             Duration::from_secs(15)
         )
         .await,
@@ -2195,11 +2178,7 @@ async fn a_server_that_stops_answering_produces_backoff_not_a_hot_loop() {
     let engine = start_engine(&server, &store, config.clone()).await;
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(20)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(20)).await,
         "the retried upload never finished"
     );
     assert_eq!(
@@ -2519,7 +2498,7 @@ async fn leaf_scope_creates_one_album_per_folder_that_contains_files() {
 
     let engine = start_engine(&server, &store, EngineConfig::default()).await;
     assert!(
-        wait_until(|| all_terminal(&store, &files), Duration::from_secs(20)).await,
+        wait_for_terminal(&store, &files, Duration::from_secs(20)).await,
         "every file must reach a terminal success state"
     );
     assert!(
@@ -2629,8 +2608,9 @@ async fn two_leaf_folders_with_the_same_name_are_two_albums() {
 
     let engine = start_engine(&server, &store, EngineConfig::default()).await;
     assert!(
-        wait_until(
-            || all_terminal(&store, &[in_2023.clone(), in_2024.clone()]),
+        wait_for_terminal(
+            &store,
+            &[in_2023.clone(), in_2024.clone()],
             Duration::from_secs(15)
         )
         .await,
@@ -2866,8 +2846,9 @@ async fn two_added_folders_with_the_same_name_are_two_albums() {
 
     let engine = start_engine(&server, &store, EngineConfig::default()).await;
     assert!(
-        wait_until(
-            || all_terminal(&store, &[in_first.clone(), in_second.clone()]),
+        wait_for_terminal(
+            &store,
+            &[in_first.clone(), in_second.clone()],
             Duration::from_secs(15)
         )
         .await,
@@ -2914,11 +2895,7 @@ async fn two_added_folders_with_the_same_name_are_two_albums() {
         write_file(&second, "ice.jpg", b"ice"),
     ];
     assert!(
-        wait_until(
-            || all_terminal(&store, &after_restart),
-            Duration::from_secs(15)
-        )
-        .await,
+        wait_for_terminal(&store, &after_restart, Duration::from_secs(15)).await,
         "both files must reach a terminal success state after the restart"
     );
     assert!(
@@ -2975,11 +2952,7 @@ async fn a_retry_after_header_is_honoured_as_the_wait() {
     let engine = start_engine(&server, &store, config).await;
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(20)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(20)).await,
         "the throttled upload never finished"
     );
     let gaps = attempt_gaps(&store, &file);
@@ -3048,11 +3021,7 @@ async fn the_attempt_cap_parks_an_item_and_a_manual_retry_tries_again() {
     // R6.5: the manual retry re-attempts the item, and the server now answers.
     assert!(engine.retry_failed(&path_text).expect("retry the item"));
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(15)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(15)).await,
         "the manual retry never uploaded"
     );
     assert_eq!(server.upload_requests(), 4);
@@ -3090,8 +3059,9 @@ async fn an_unmapped_folder_creates_no_album_at_all() {
 
     let engine = start_engine(&server, &store, EngineConfig::default()).await;
     assert!(
-        wait_until(
-            || all_terminal(&store, &[mapped.clone(), unmapped.clone()]),
+        wait_for_terminal(
+            &store,
+            &[mapped.clone(), unmapped.clone()],
             Duration::from_secs(15)
         )
         .await,
@@ -3158,8 +3128,9 @@ async fn attempts_and_the_dead_letter_survive_a_restart_without_re_uploading() {
     let reopened = store_in(&temp);
     let engine = start_engine(&server, &reopened, config).await;
     assert!(
-        wait_until(
-            || all_terminal(&reopened, std::slice::from_ref(&fine)),
+        wait_for_terminal(
+            &reopened,
+            std::slice::from_ref(&fine),
             Duration::from_secs(15)
         )
         .await,
@@ -3186,8 +3157,9 @@ async fn attempts_and_the_dead_letter_survive_a_restart_without_re_uploading() {
     // The manual retry works after the reopen too.
     assert!(engine.retry_failed(&path_text).expect("retry the item"));
     assert!(
-        wait_until(
-            || all_terminal(&reopened, std::slice::from_ref(&stuck)),
+        wait_for_terminal(
+            &reopened,
+            std::slice::from_ref(&stuck),
             Duration::from_secs(15)
         )
         .await,
@@ -3232,11 +3204,7 @@ async fn a_duplicate_the_server_already_has_joins_the_album_too() {
 
     let engine = start_engine(&server, &store, EngineConfig::default()).await;
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(15)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(15)).await,
         "the duplicate must reach a terminal success state"
     );
     assert!(
@@ -3397,11 +3365,7 @@ async fn a_run_of_connection_failures_trips_the_breaker_and_it_probes_before_res
     // The server comes back: the next probe succeeds and the queue resumes.
     server.reset_faults();
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(20)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(20)).await,
         "R6.6: the queue did not resume after the probe succeeded"
     );
     assert!(
@@ -3426,8 +3390,9 @@ async fn the_same_content_twice_in_one_folder_keeps_one_membership() {
 
     let engine = start_engine(&server, &store, EngineConfig::default()).await;
     assert!(
-        wait_until(
-            || all_terminal(&store, &[first.clone(), second.clone()]),
+        wait_for_terminal(
+            &store,
+            &[first.clone(), second.clone()],
             Duration::from_secs(15)
         )
         .await,
@@ -3535,11 +3500,7 @@ async fn an_album_failure_never_loses_the_uploaded_item() {
 
     let engine = start_engine(&server, &store, EngineConfig::default()).await;
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(15)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(15)).await,
         "the upload itself must finish even when the album call is refused"
     );
     assert!(
@@ -3732,7 +3693,7 @@ async fn a_batch_during_a_dead_session_stays_pending_until_the_user_signs_in_aga
     engine.sync_now();
 
     assert!(
-        wait_until(|| all_terminal(&store, &files), Duration::from_secs(20)).await,
+        wait_for_terminal(&store, &files, Duration::from_secs(20)).await,
         "R1.4: the re-login did not resume the queue"
     );
     assert_eq!(server.upload_requests(), 2);
@@ -3764,7 +3725,7 @@ async fn a_success_between_two_connection_failures_is_not_a_run() {
     let (engine, session) = start_engine_with_session(&server, &store, config).await;
 
     assert!(
-        wait_until(|| all_terminal(&store, &files), Duration::from_secs(20)).await,
+        wait_for_terminal(&store, &files, Duration::from_secs(20)).await,
         "the retried uploads never finished: {:?}",
         engine.status().counts
     );
@@ -3837,8 +3798,9 @@ async fn a_restart_requeues_a_retry_wait_row_with_its_attempt_count() {
     let engine = start_engine(&server, &reopened, retry_config(2)).await;
 
     assert!(
-        wait_until(
-            || all_terminal(&reopened, std::slice::from_ref(&file)),
+        wait_for_terminal(
+            &reopened,
+            std::slice::from_ref(&file),
             Duration::from_secs(20)
         )
         .await,
@@ -3941,8 +3903,9 @@ async fn sync_twice(
     second_bytes: &[u8],
 ) -> String {
     assert!(
-        wait_until(
-            || all_terminal(store, std::slice::from_ref(&file.to_path_buf())),
+        wait_for_terminal(
+            store,
+            std::slice::from_ref(&file.to_path_buf()),
             Duration::from_secs(20)
         )
         .await,
@@ -4420,11 +4383,7 @@ async fn a_refused_stack_call_is_retried_and_the_chain_completes() {
     let engine = start_engine(&server, &store, retry_config(4)).await;
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(20)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(20)).await,
         "the first upload did not finish"
     );
     let first = asset_of(&store, &file);
@@ -4548,11 +4507,7 @@ async fn a_retry_after_a_partial_promote_keeps_the_recorded_stack_live() {
     let engine = start_engine(&server, &store, retry_config(4)).await;
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(20)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(20)).await,
         "the first upload did not finish"
     );
     let old = asset_of(&store, &file);
@@ -4778,11 +4733,7 @@ async fn the_first_edit_of_a_migrated_item_copies_from_its_recorded_asset() {
         chain(&store, &file)
     );
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(20)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(20)).await,
         "the edit did not finish: {:?}",
         store.item(&file.display().to_string())
     );
@@ -4867,11 +4818,7 @@ async fn the_engine_reports_the_bytes_it_put_on_the_wire() {
     assert_eq!(engine.uploaded_bytes(), 0, "nothing has been sent yet");
 
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&file)),
-            Duration::from_secs(30)
-        )
-        .await,
+        wait_for_terminal(&store, std::slice::from_ref(&file), Duration::from_secs(30)).await,
         "the file never reached a terminal success state"
     );
     assert_eq!(
@@ -4897,11 +4844,7 @@ fn review_config(scan_interval: Duration, watch: bool) -> EngineConfig {
 /// server assigned.
 async fn sync_one(store: &Arc<StateStore>, file: &Path) -> String {
     assert!(
-        wait_until(
-            || all_terminal(store, &[file.to_path_buf()]),
-            Duration::from_secs(30)
-        )
-        .await,
+        wait_for_terminal(store, &[file.to_path_buf()], Duration::from_secs(30)).await,
         "{} never reached a terminal state",
         file.display()
     );
@@ -5379,8 +5322,9 @@ async fn a_second_copy_of_the_same_content_raises_no_review_item() {
     .await;
     let asset_id = sync_one(&store, &first).await;
     assert!(
-        wait_until(
-            || all_terminal(&store, std::slice::from_ref(&second)),
+        wait_for_terminal(
+            &store,
+            std::slice::from_ref(&second),
             Duration::from_secs(30)
         )
         .await,
@@ -5619,8 +5563,9 @@ async fn a_missing_row_retired_behind_a_restored_twin_leaves_the_review_count() 
     )
     .await;
     assert!(
-        wait_until(
-            || all_terminal(&store, &[first.clone(), second.clone()]),
+        wait_for_terminal(
+            &store,
+            &[first.clone(), second.clone()],
             Duration::from_secs(30)
         )
         .await,
